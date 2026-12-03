@@ -27,17 +27,13 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
-@Mod(modid = AutoPlace.MODID, name = "AutoPlace", version = "5.2-Telly", clientSideOnly = true)
+@Mod(modid = AutoPlace.MODID, name = "AutoPlace", version = "5.1", clientSideOnly = true)
 public class AutoPlace {
 
     public static final String MODID = "autoplace";
 
-    private static final int RMB_GRACE_TICKS = 4;
+    private static final int RMB_GRACE_TICKS = 3;
     private static final int CLUTCH_DEPTH = 2;
-
-    // Насколько рано ставить (под Speed Telly лучше чуть раньше)
-    // 0.18–0.22 обычно хорошо заходит
-    private static final double EARLY_THRESHOLD = 0.19;
 
     private static final EnumFacing[] SIDES = {
             EnumFacing.NORTH, EnumFacing.SOUTH, EnumFacing.EAST, EnumFacing.WEST
@@ -93,18 +89,23 @@ public class AutoPlace {
 
         tickCounter++;
 
+        // Также обновляем, если ПКМ зажата
         if (Mouse.isButtonDown(1)) {
             lastRmbTick = tickCounter;
         }
 
         if (TOGGLE.isPressed()) {
             enabled = !enabled;
-            player.addChatMessage(new ChatComponentText("§bAutoPlace Telly: " + (enabled ? "§aON" : "§cOFF")));
+            player.addChatMessage(new ChatComponentText("AutoPlace: " + (enabled ? "ON" : "OFF")));
         }
 
         if (!enabled) return;
         if (mc.currentScreen != null) return;
+
+        // Только если недавно нажимали ПКМ
         if (tickCounter - lastRmbTick > RMB_GRACE_TICKS) return;
+
+        // Только в воздухе
         if (player.onGround) return;
 
         ItemStack stack = player.getHeldItem();
@@ -113,31 +114,31 @@ public class AutoPlace {
         landingPlace(mc, player, stack, dx, dz);
     }
 
+    /**
+     * Главный фикс:
+     * Ставим блок, когда игрок ещё на последних пикселях текущего блока,
+     * чтобы после постановки он оказывался именно на краю нового блока.
+     */
     private void landingPlace(Minecraft mc, EntityPlayerSP player, ItemStack stack, double dx, double dz) {
-        if (player.motionY >= 0.05) return; // почти не падаем — не трогаем
+        if (player.motionY >= 0) return; // только падаем
 
         AxisAlignedBB aabb = player.getEntityBoundingBox();
         double minY = aabb.minY;
         double predictedMinY = minY + player.motionY;
         int floorY = MathHelper.floor_double(minY);
 
-        double frac = minY - floorY;
+        // === КЛЮЧЕВОЙ ФИКС ===
+        double frac = minY - floorY;                 // 0.0 ... 1.0
+        boolean lastPixels = frac < 0.12;            // последние \~2 пикселя
+        boolean aboutToCross = predictedMinY <= floorY;
 
-        // Для Speed Telly ставим раньше, чем на самом последнем пикселе
-        boolean shouldPlace = frac < EARLY_THRESHOLD || predictedMinY <= floorY;
-
-        if (!shouldPlace) return;
-
-        // Улучшенное предсказание под диагональ (телли)
-        double predX = player.posX + dx * 0.45 + player.motionX * 0.7;
-        double predZ = player.posZ + dz * 0.45 + player.motionZ * 0.7;
-
-        // Чуть расширяем зону поиска в сторону движения
-        double moveLen = Math.sqrt(dx * dx + dz * dz);
-        if (moveLen > 0.01) {
-            predX += (dx / moveLen) * 0.15;
-            predZ += (dz / moveLen) * 0.15;
+        if (!lastPixels && !aboutToCross) {
+            return;
         }
+
+        // Лучшее предсказание позиции
+        double predX = player.posX + dx * 0.55 + player.motionX * 0.45;
+        double predZ = player.posZ + dz * 0.55 + player.motionZ * 0.45;
 
         int minBX = MathHelper.floor_double(aabb.minX + dx) - 1;
         int maxBX = MathHelper.floor_double(aabb.maxX + dx) + 1;
@@ -159,9 +160,9 @@ public class AutoPlace {
 
             if (candidates.isEmpty()) continue;
 
+            // Сортируем по близости к предсказанной позиции
             final double px = predX;
             final double pz = predZ;
-
             Collections.sort(candidates, new Comparator<BlockPos>() {
                 @Override
                 public int compare(BlockPos a, BlockPos b) {
@@ -171,14 +172,14 @@ public class AutoPlace {
                 }
             });
 
-            // Сначала самые близкие к предсказанной точке
+            // Сначала пробуем поставить прямо в воздух
             for (BlockPos target : candidates) {
                 if (placeAt(mc, player, stack, target)) {
                     return;
                 }
             }
 
-            // Fallback
+            // Fallback — кликаем по соседнему твёрдому блоку
             for (BlockPos target : candidates) {
                 for (EnumFacing side : SIDES) {
                     BlockPos neighbor = target.offset(side);
@@ -210,7 +211,8 @@ public class AutoPlace {
             if (mc.theWorld.isAirBlock(neighbor)) continue;
             if (!isSolid(mc, neighbor)) continue;
 
-            if (clickFace(mc, player, stack, neighbor, face.getOpposite())) {
+            EnumFacing clickFace = face.getOpposite();
+            if (clickFace(mc, player, stack, neighbor, clickFace)) {
                 return true;
             }
         }
@@ -222,9 +224,10 @@ public class AutoPlace {
         double hy = pos.getY() + 0.5 + face.getFrontOffsetY() * 0.5;
         double hz = pos.getZ() + 0.5 + face.getFrontOffsetZ() * 0.5;
 
-        // Для телли чуть смещаем точку клика вниз — стабильнее
-        if (face.getAxis().isHorizontal()) {
-            hy = pos.getY() + 0.15;
+        if (face == EnumFacing.UP) {
+            hy = pos.getY() + 0.99;
+        } else if (face == EnumFacing.DOWN) {
+            hy = pos.getY() + 0.01;
         }
 
         Vec3 hitVec = new Vec3(hx, hy, hz);
