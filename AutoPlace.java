@@ -67,26 +67,26 @@ public class AutoPlace {
         // этого тика, поэтому то, что видим мы, совпадает с тем, что знает сервер.
         if (event.phase != TickEvent.Phase.END) return;
 
-        Minecraft mc = Minecraft.func_71410_x();
-        if (mc.field_71439_g == null || mc.field_71441_e == null) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.thePlayer == null || mc.theWorld == null) {
             havePos = false;
             return;
         }
 
-        EntityPlayerSP player = mc.field_71439_g;
+        EntityPlayerSP player = mc.thePlayer;
 
         double dx = 0;
         double dz = 0;
         if (havePos) {
-            dx = player.field_70165_t - lastX;
-            dz = player.field_70161_v - lastZ;
+            dx = player.posX - lastX;
+            dz = player.posZ - lastZ;
             if (Math.abs(dx) > 1.5 || Math.abs(dz) > 1.5) {
                 dx = 0;
                 dz = 0;
             }
         }
-        lastX = player.field_70165_t;
-        lastZ = player.field_70161_v;
+        lastX = player.posX;
+        lastZ = player.posZ;
         havePos = true;
 
         tickCounter++;
@@ -96,22 +96,22 @@ public class AutoPlace {
             lastRmbTick = tickCounter;
         }
 
-        if (TOGGLE.func_151468_f()) {
+        if (TOGGLE.isPressed()) {
             enabled = !enabled;
-            player.func_145747_a(new ChatComponentText("AutoPlace: " + (enabled ? "ON" : "OFF")));
+            player.addChatMessage(new ChatComponentText("AutoPlace: " + (enabled ? "ON" : "OFF")));
         }
 
         if (!enabled) return;
-        if (mc.field_71462_r != null) return;
+        if (mc.currentScreen != null) return;
 
         // Только если недавно нажимали ПКМ
         if (tickCounter - lastRmbTick > RMB_GRACE_TICKS) return;
 
         // Только в воздухе
-        if (player.field_70122_E) return;
+        if (player.onGround) return;
 
-        ItemStack stack = player.func_70694_bm();
-        if (stack == null || !(stack.func_77973_b() instanceof ItemBlock)) return;
+        ItemStack stack = player.getHeldItem();
+        if (stack == null || !(stack.getItem() instanceof ItemBlock)) return;
 
         landingPlace(mc, player, stack, dx, dz);
     }
@@ -123,15 +123,15 @@ public class AutoPlace {
      * из луча взгляда, поэтому сервер видит то же самое и не отменяет установку (меньше призрачных блоков).
      */
     private void landingPlace(Minecraft mc, EntityPlayerSP player, ItemStack stack, double dx, double dz) {
-        if (player.field_70181_x >= 0) return; // только падаем
+        if (player.motionY >= 0) return; // только падаем
 
         long now = System.nanoTime();
         if (now < nextPlaceAt) return;          // пауза между постановками
 
-        AxisAlignedBB aabb = player.func_174813_aQ();
-        double minY = aabb.field_72338_b;
-        double predictedMinY = minY + player.field_70181_x;
-        int floorY = MathHelper.func_76128_c(minY);
+        AxisAlignedBB aabb = player.getEntityBoundingBox();
+        double minY = aabb.minY;
+        double predictedMinY = minY + player.motionY;
+        int floorY = MathHelper.floor_double(minY);
 
         double frac = minY - floorY;                 // 0.0 ... 1.0
         boolean lastPixels = frac < edgeThreshold;   // последние ~1-2 пикселя
@@ -142,35 +142,35 @@ public class AutoPlace {
         }
 
         // Луч взгляда ровно так, как его посчитает сервер (поворот этого тика)
-        MovingObjectPosition mop = player.func_174822_a(MAX_REACH, 1.0F);
-        if (mop == null || mop.field_72313_a != MovingObjectPosition.MovingObjectType.BLOCK) {
+        MovingObjectPosition mop = player.rayTrace(MAX_REACH, 1.0F);
+        if (mop == null || mop.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) {
             return; // прицел не на блоке - ничего не ставим
         }
 
-        EnumFacing face = mop.field_178784_b;
+        EnumFacing face = mop.sideHit;
         if (face == EnumFacing.DOWN) return; // по нижней грани не кликаем (как и раньше)
 
-        BlockPos clicked = mop.func_178782_a();
-        BlockPos target = clicked.func_177972_a(face);
+        BlockPos clicked = mop.getBlockPos();
+        BlockPos target = clicked.offset(face);
 
         // Кликаем по твёрдому блоку, ставим в пустое место
         if (!isSolid(mc, clicked)) return;
-        if (!mc.field_71441_e.func_175623_d(target)) return;
+        if (!mc.theWorld.isAirBlock(target)) return;
 
         // Место установки - под ногами, не глубже CLUTCH_DEPTH
-        int ty = target.func_177956_o();
+        int ty = target.getY();
         if (ty > floorY - 1 || ty < floorY - CLUTCH_DEPTH) return;
 
         // ... и в пределах хитбокса игрока по X/Z (как и раньше)
-        int minBX = MathHelper.func_76128_c(aabb.field_72340_a + dx) - 1;
-        int maxBX = MathHelper.func_76128_c(aabb.field_72336_d + dx) + 1;
-        int minBZ = MathHelper.func_76128_c(aabb.field_72339_c + dz) - 1;
-        int maxBZ = MathHelper.func_76128_c(aabb.field_72334_f + dz) + 1;
-        int tx = target.func_177958_n();
-        int tz = target.func_177952_p();
+        int minBX = MathHelper.floor_double(aabb.minX + dx) - 1;
+        int maxBX = MathHelper.floor_double(aabb.maxX + dx) + 1;
+        int minBZ = MathHelper.floor_double(aabb.minZ + dz) - 1;
+        int maxBZ = MathHelper.floor_double(aabb.maxZ + dz) + 1;
+        int tx = target.getX();
+        int tz = target.getZ();
         if (tx < minBX || tx > maxBX || tz < minBZ || tz > maxBZ) return;
 
-        if (click(mc, player, stack, clicked, face, mop.field_72307_f)) {
+        if (click(mc, player, stack, clicked, face, mop.hitVec)) {
             // Один блок за раз + случайная пауза и новый порог для следующего раза
             nextPlaceAt = now + (90L + rnd.nextInt(80)) * 1000000L;
             edgeThreshold = 0.07 + rnd.nextDouble() * 0.05;
@@ -178,14 +178,14 @@ public class AutoPlace {
     }
 
     private boolean isSolid(Minecraft mc, BlockPos pos) {
-        IBlockState state = mc.field_71441_e.func_180495_p(pos);
-        return state.func_177230_c().func_149688_o().func_76220_a();
+        IBlockState state = mc.theWorld.getBlockState(pos);
+        return state.getBlock().getMaterial().isSolid();
     }
 
     private boolean click(Minecraft mc, EntityPlayerSP player, ItemStack stack, BlockPos pos, EnumFacing face, Vec3 hitVec) {
-        boolean result = mc.field_71442_b.func_178890_a(
+        boolean result = mc.playerController.onPlayerRightClick(
                 player,
-                mc.field_71441_e,
+                mc.theWorld,
                 stack,
                 pos,
                 face,
@@ -193,7 +193,7 @@ public class AutoPlace {
         );
 
         if (result) {
-            player.func_71038_i(); // взмах руки, как при обычной постановке
+            player.swingItem(); // взмах руки, как при обычной постановке
             return true;
         }
         return false;
