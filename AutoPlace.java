@@ -3,6 +3,7 @@ package com.example.autoplace;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
+import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
@@ -13,7 +14,6 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.MathHelper;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
-import net.minecraftforge.client.event.InputUpdateEvent;
 import net.minecraftforge.client.event.MouseEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.client.registry.ClientRegistry;
@@ -222,13 +222,15 @@ public class AutoPlace {
         p.rotationYaw = yaw;
         p.rotationPitch = pitch;
         spoofing = true;
+        applyKeys(mc, yaw);
     }
 
     /** Конец тика: возвращаем твой настоящий обзор. Камера не дёргается. */
     private void endTelly() {
+        Minecraft mc = Minecraft.getMinecraft();
+        restoreKeys(mc);
         if (!spoofing) return;
         spoofing = false;
-        Minecraft mc = Minecraft.getMinecraft();
         EntityPlayerSP p = mc.thePlayer;
         if (p == null) return;
         p.rotationYaw = camYaw;
@@ -312,20 +314,45 @@ public class AutoPlace {
         // ничего подходящего - оставляем прошлые dYaw/dPitch
     }
 
-    /** Движение остаётся относительно твоей камеры, хотя служебный yaw смотрит назад. */
-    @SubscribeEvent
-    public void onInput(InputUpdateEvent event) {
-        if (!spoofing) return;
-        Minecraft mc = Minecraft.getMinecraft();
-        EntityPlayerSP p = mc.thePlayer;
-        if (p == null) return;
+    private boolean keysOverridden = false;
 
-        double d = Math.toRadians(camYaw - p.rotationYaw);
-        float s = event.movementInput.moveStrafe;   // moveStrafe
-        float f = event.movementInput.moveForward;   // moveForward
+    private boolean realDown(KeyBinding k) {
+        int c = k.getKeyCode();
+        if (c == 0) return false;
+        return c < 0 ? Mouse.isButtonDown(c + 100) : Keyboard.isKeyDown(c);
+    }
+
+    private void setKey(KeyBinding k, boolean down) {
+        KeyBinding.setKeyBindState(k.getKeyCode(), down);
+    }
+
+    /**
+     * Движение остаётся относительно твоей камеры, хотя служебный yaw смотрит назад:
+     * нажатые тобой WASD переводятся в клавиши, нужные для служебного поворота (шагами по 45 градусов).
+     */
+    private void applyKeys(Minecraft mc, float botYaw) {
+        GameSettings gs = mc.gameSettings;
+        float s = (realDown(gs.keyBindLeft) ? 1f : 0f) - (realDown(gs.keyBindRight) ? 1f : 0f);
+        float f = (realDown(gs.keyBindForward) ? 1f : 0f) - (realDown(gs.keyBindBack) ? 1f : 0f);
+        double d = Math.toRadians(camYaw - botYaw);
         double cos = Math.cos(d), sin = Math.sin(d);
-        event.movementInput.moveStrafe = (float) (s * cos - f * sin);
-        event.movementInput.moveForward = (float) (s * sin + f * cos);
+        double ns = s * cos - f * sin;
+        double nf = s * sin + f * cos;
+        setKey(gs.keyBindForward, nf > 0.38);
+        setKey(gs.keyBindBack, nf < -0.38);
+        setKey(gs.keyBindLeft, ns > 0.38);
+        setKey(gs.keyBindRight, ns < -0.38);
+        keysOverridden = true;
+    }
+
+    private void restoreKeys(Minecraft mc) {
+        if (!keysOverridden) return;
+        keysOverridden = false;
+        GameSettings gs = mc.gameSettings;
+        setKey(gs.keyBindForward, realDown(gs.keyBindForward));
+        setKey(gs.keyBindBack, realDown(gs.keyBindBack));
+        setKey(gs.keyBindLeft, realDown(gs.keyBindLeft));
+        setKey(gs.keyBindRight, realDown(gs.keyBindRight));
     }
 
     // =====================================================================
