@@ -118,26 +118,26 @@ public class AutoPlace {
     }
 
     private void tickEnd() {
-        Minecraft mc = Minecraft.func_71410_x();
-        if (mc.field_71439_g == null || mc.field_71441_e == null) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.thePlayer == null || mc.theWorld == null) {
             havePos = false;
             return;
         }
 
-        EntityPlayerSP player = mc.field_71439_g;
+        EntityPlayerSP player = mc.thePlayer;
 
         double dx = 0;
         double dz = 0;
         if (havePos) {
-            dx = player.field_70165_t - lastX;
-            dz = player.field_70161_v - lastZ;
+            dx = player.posX - lastX;
+            dz = player.posZ - lastZ;
             if (Math.abs(dx) > 1.5 || Math.abs(dz) > 1.5) {
                 dx = 0;
                 dz = 0;
             }
         }
-        lastX = player.field_70165_t;
-        lastZ = player.field_70161_v;
+        lastX = player.posX;
+        lastZ = player.posZ;
         havePos = true;
 
         tickCounter++;
@@ -147,30 +147,30 @@ public class AutoPlace {
             lastRmbTick = tickCounter;
         }
 
-        if (TOGGLE.func_151468_f()) {
+        if (TOGGLE.isPressed()) {
             enabled = !enabled;
-            player.func_145747_a(new ChatComponentText("AutoPlace: " + (enabled ? "ON" : "OFF")));
+            player.addChatMessage(new ChatComponentText("AutoPlace: " + (enabled ? "ON" : "OFF")));
         }
-        if (TELLY.func_151468_f()) {
+        if (TELLY.isPressed()) {
             telly = !telly;
-            player.func_145747_a(new ChatComponentText("AutoPlace Telly: " + (telly ? "ON" : "OFF")));
+            player.addChatMessage(new ChatComponentText("AutoPlace Telly: " + (telly ? "ON" : "OFF")));
         }
-        if (SIDE.func_151468_f()) {
+        if (SIDE.isPressed()) {
             turnSide = -turnSide;
-            player.func_145747_a(new ChatComponentText("Telly turn: " + (turnSide > 0 ? "RIGHT" : "LEFT")));
+            player.addChatMessage(new ChatComponentText("Telly turn: " + (turnSide > 0 ? "RIGHT" : "LEFT")));
         }
 
         if (!enabled) return;
-        if (mc.field_71462_r != null) return;
+        if (mc.currentScreen != null) return;
 
         // Только если недавно нажимали ПКМ
         if (tickCounter - lastRmbTick > RMB_GRACE_TICKS) return;
 
         // Только в воздухе
-        if (player.field_70122_E) return;
+        if (player.onGround) return;
 
-        ItemStack stack = player.func_70694_bm();
-        if (stack == null || !(stack.func_77973_b() instanceof ItemBlock)) return;
+        ItemStack stack = player.getHeldItem();
+        if (stack == null || !(stack.getItem() instanceof ItemBlock)) return;
 
         landingPlace(mc, player, stack, dx, dz);
     }
@@ -182,22 +182,22 @@ public class AutoPlace {
     /** Начало тика: решаем, нужна ли подмена поворота, и подставляем служебный yaw/pitch. */
     private void beginTelly() {
         spoofing = false;
-        Minecraft mc = Minecraft.func_71410_x();
-        EntityPlayerSP p = mc.field_71439_g;
-        if (p == null || mc.field_71441_e == null) {
+        Minecraft mc = Minecraft.getMinecraft();
+        EntityPlayerSP p = mc.thePlayer;
+        if (p == null || mc.theWorld == null) {
             blend = 0f;
             return;
         }
 
-        ItemStack stack = p.func_70694_bm();
+        ItemStack stack = p.getHeldItem();
         boolean armed = enabled && telly
-                && mc.field_71462_r == null
+                && mc.currentScreen == null
                 && fastClicking()                  // работает, когда кликаешь ПКМ быстро (от 10 CPS)
-                && !p.field_70122_E                // только в прыжке
-                && stack != null && stack.func_77973_b() instanceof ItemBlock;
+                && !p.onGround                // только в прыжке
+                && stack != null && stack.getItem() instanceof ItemBlock;
 
-        camYaw = p.field_70177_z;
-        camPitch = p.field_70125_u;
+        camYaw = p.rotationYaw;
+        camPitch = p.rotationPitch;
 
         if (armed) {
             if (blend <= 0f) {
@@ -219,8 +219,8 @@ public class AutoPlace {
         float pitch = camPitch + e * dPitch;
         if (pitch > 90f) pitch = 90f;
         if (pitch < -90f) pitch = -90f;
-        p.field_70177_z = yaw;
-        p.field_70125_u = pitch;
+        p.rotationYaw = yaw;
+        p.rotationPitch = pitch;
         spoofing = true;
     }
 
@@ -228,13 +228,13 @@ public class AutoPlace {
     private void endTelly() {
         if (!spoofing) return;
         spoofing = false;
-        Minecraft mc = Minecraft.func_71410_x();
-        EntityPlayerSP p = mc.field_71439_g;
+        Minecraft mc = Minecraft.getMinecraft();
+        EntityPlayerSP p = mc.thePlayer;
         if (p == null) return;
-        p.field_70177_z = camYaw;
-        p.field_70125_u = camPitch;
-        p.field_70126_B = camYaw;
-        p.field_70127_C = camPitch;
+        p.rotationYaw = camYaw;
+        p.rotationPitch = camPitch;
+        p.prevRotationYaw = camYaw;
+        p.prevRotationPitch = camPitch;
     }
 
     /**
@@ -243,17 +243,17 @@ public class AutoPlace {
      * Из-за этого в прыжке персонаж разворачивается назад и вниз.
      */
     private void computeAim(EntityPlayerSP p) {
-        Minecraft mc = Minecraft.func_71410_x();
-        AxisAlignedBB bb = p.func_174813_aQ();
+        Minecraft mc = Minecraft.getMinecraft();
+        AxisAlignedBB bb = p.getEntityBoundingBox();
 
-        Vec3 eye = p.func_174824_e(1.0F);
-        double ex = eye.field_72450_a + p.field_70159_w;
-        double ey = eye.field_72448_b + p.field_70181_x;
-        double ez = eye.field_72449_c + p.field_70179_y;
+        Vec3 eye = p.getPositionEyes(1.0F);
+        double ex = eye.xCoord + p.motionX;
+        double ey = eye.yCoord + p.motionY;
+        double ez = eye.zCoord + p.motionZ;
 
-        int tx = MathHelper.func_76128_c(p.field_70165_t + p.field_70159_w);
-        int tz = MathHelper.func_76128_c(p.field_70161_v + p.field_70179_y);
-        int ty = MathHelper.func_76128_c(bb.field_72338_b + p.field_70181_x) - 1;
+        int tx = MathHelper.floor_double(p.posX + p.motionX);
+        int tz = MathHelper.floor_double(p.posZ + p.motionZ);
+        int ty = MathHelper.floor_double(bb.minY + p.motionY) - 1;
 
         // направление движения по камере, приведённое к оси
         double rad = Math.toRadians(camYaw);
@@ -272,7 +272,7 @@ public class AutoPlace {
         };
 
         BlockPos target = new BlockPos(tx, ty, tz);
-        if (!mc.field_71441_e.func_175623_d(target)) return; // место занято - оставляем прежний прицел
+        if (!mc.theWorld.isAirBlock(target)) return; // место занято - оставляем прежний прицел
 
         for (int[] n : neighbours) {
             BlockPos clicked = new BlockPos(tx + n[0], ty + n[1], tz + n[2]);
@@ -280,9 +280,9 @@ public class AutoPlace {
 
             double nx = -n[0], ny = -n[1], nz = -n[2];
             // центр грани + разброс по грани
-            double cx = clicked.func_177958_n() + 0.5 + 0.5 * nx;
-            double cy = clicked.func_177956_o() + 0.5 + 0.5 * ny;
-            double cz = clicked.func_177952_p() + 0.5 + 0.5 * nz;
+            double cx = clicked.getX() + 0.5 + 0.5 * nx;
+            double cy = clicked.getY() + 0.5 + 0.5 * ny;
+            double cz = clicked.getZ() + 0.5 + 0.5 * nz;
             if (ny != 0) {            // верхняя грань: разброс по двум горизонтальным осям
                 cx += jitterU;
                 cz += jitterV;
@@ -299,7 +299,7 @@ public class AutoPlace {
             float yawAim = (float) Math.toDegrees(Math.atan2(-vx, vz));
             float pitchAim = (float) -Math.toDegrees(Math.atan2(vy, Math.sqrt(vx * vx + vz * vz)));
 
-            float dy = MathHelper.func_76142_g(yawAim - camYaw);
+            float dy = MathHelper.wrapAngleTo180_float(yawAim - camYaw);
             // при развороте назад всегда крутимся в выбранную сторону (не "по короткому пути")
             if (Math.abs(dy) > 90f) {
                 if (turnSide > 0 && dy < 0) dy += 360f;
@@ -316,16 +316,16 @@ public class AutoPlace {
     @SubscribeEvent
     public void onInput(InputUpdateEvent event) {
         if (!spoofing) return;
-        Minecraft mc = Minecraft.func_71410_x();
-        EntityPlayerSP p = mc.field_71439_g;
+        Minecraft mc = Minecraft.getMinecraft();
+        EntityPlayerSP p = mc.thePlayer;
         if (p == null) return;
 
-        double d = Math.toRadians(camYaw - p.field_70177_z);
-        float s = event.movementInput.field_78902_a;   // moveStrafe
-        float f = event.movementInput.field_78900_b;   // moveForward
+        double d = Math.toRadians(camYaw - p.rotationYaw);
+        float s = event.movementInput.moveStrafe;   // moveStrafe
+        float f = event.movementInput.moveForward;   // moveForward
         double cos = Math.cos(d), sin = Math.sin(d);
-        event.movementInput.field_78902_a = (float) (s * cos - f * sin);
-        event.movementInput.field_78900_b = (float) (s * sin + f * cos);
+        event.movementInput.moveStrafe = (float) (s * cos - f * sin);
+        event.movementInput.moveForward = (float) (s * sin + f * cos);
     }
 
     // =====================================================================
@@ -339,15 +339,15 @@ public class AutoPlace {
      * из луча взгляда, поэтому сервер видит то же самое и не отменяет установку (меньше призрачных блоков).
      */
     private void landingPlace(Minecraft mc, EntityPlayerSP player, ItemStack stack, double dx, double dz) {
-        if (player.field_70181_x >= 0) return; // только падаем
+        if (player.motionY >= 0) return; // только падаем
 
         long now = System.nanoTime();
         if (now < nextPlaceAt) return;          // пауза между постановками
 
-        AxisAlignedBB aabb = player.func_174813_aQ();
-        double minY = aabb.field_72338_b;
-        double predictedMinY = minY + player.field_70181_x;
-        int floorY = MathHelper.func_76128_c(minY);
+        AxisAlignedBB aabb = player.getEntityBoundingBox();
+        double minY = aabb.minY;
+        double predictedMinY = minY + player.motionY;
+        int floorY = MathHelper.floor_double(minY);
 
         double frac = minY - floorY;                 // 0.0 ... 1.0
         boolean lastPixels = frac < edgeThreshold;   // последние ~1-2 пикселя
@@ -358,35 +358,35 @@ public class AutoPlace {
         }
 
         // Луч взгляда ровно так, как его посчитает сервер (поворот этого тика)
-        MovingObjectPosition mop = player.func_174822_a(MAX_REACH, 1.0F);
-        if (mop == null || mop.field_72313_a != MovingObjectPosition.MovingObjectType.BLOCK) {
+        MovingObjectPosition mop = player.rayTrace(MAX_REACH, 1.0F);
+        if (mop == null || mop.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) {
             return; // прицел не на блоке - ничего не ставим
         }
 
-        EnumFacing face = mop.field_178784_b;
+        EnumFacing face = mop.sideHit;
         if (face == EnumFacing.DOWN) return; // по нижней грани не кликаем (как и раньше)
 
-        BlockPos clicked = mop.func_178782_a();
-        BlockPos target = clicked.func_177972_a(face);
+        BlockPos clicked = mop.getBlockPos();
+        BlockPos target = clicked.offset(face);
 
         // Кликаем по твёрдому блоку, ставим в пустое место
         if (!isSolid(mc, clicked)) return;
-        if (!mc.field_71441_e.func_175623_d(target)) return;
+        if (!mc.theWorld.isAirBlock(target)) return;
 
         // Место установки - под ногами, не глубже CLUTCH_DEPTH
-        int ty = target.func_177956_o();
+        int ty = target.getY();
         if (ty > floorY - 1 || ty < floorY - CLUTCH_DEPTH) return;
 
         // ... и в пределах хитбокса игрока по X/Z (как и раньше)
-        int minBX = MathHelper.func_76128_c(aabb.field_72340_a + dx) - 1;
-        int maxBX = MathHelper.func_76128_c(aabb.field_72336_d + dx) + 1;
-        int minBZ = MathHelper.func_76128_c(aabb.field_72339_c + dz) - 1;
-        int maxBZ = MathHelper.func_76128_c(aabb.field_72334_f + dz) + 1;
-        int tx = target.func_177958_n();
-        int tz = target.func_177952_p();
+        int minBX = MathHelper.floor_double(aabb.minX + dx) - 1;
+        int maxBX = MathHelper.floor_double(aabb.maxX + dx) + 1;
+        int minBZ = MathHelper.floor_double(aabb.minZ + dz) - 1;
+        int maxBZ = MathHelper.floor_double(aabb.maxZ + dz) + 1;
+        int tx = target.getX();
+        int tz = target.getZ();
         if (tx < minBX || tx > maxBX || tz < minBZ || tz > maxBZ) return;
 
-        if (click(mc, player, stack, clicked, face, mop.field_72307_f)) {
+        if (click(mc, player, stack, clicked, face, mop.hitVec)) {
             // Один блок за раз + случайная пауза и новый порог для следующего раза
             if (telly) {
                 // Telly: случайный CPS от MIN_CPS до MAX_CPS
@@ -400,14 +400,14 @@ public class AutoPlace {
     }
 
     private boolean isSolid(Minecraft mc, BlockPos pos) {
-        IBlockState state = mc.field_71441_e.func_180495_p(pos);
-        return state.func_177230_c().func_149688_o().func_76220_a();
+        IBlockState state = mc.theWorld.getBlockState(pos);
+        return state.getBlock().getMaterial().isSolid();
     }
 
     private boolean click(Minecraft mc, EntityPlayerSP player, ItemStack stack, BlockPos pos, EnumFacing face, Vec3 hitVec) {
-        boolean result = mc.field_71442_b.func_178890_a(
+        boolean result = mc.playerController.onPlayerRightClick(
                 player,
-                mc.field_71441_e,
+                mc.theWorld,
                 stack,
                 pos,
                 face,
@@ -415,7 +415,7 @@ public class AutoPlace {
         );
 
         if (result) {
-            player.func_71038_i(); // взмах руки, как при обычной постановке
+            player.swingItem(); // взмах руки, как при обычной постановке
             return true;
         }
         return false;
